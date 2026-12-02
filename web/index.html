@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Warehouse AI | Q-Learning Path Optimizer</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Smart Warehouse Path Optimizer</h1>
+      <p id="stats">Loading C Q-Learning Brain...</p>
+      <p class="hint">Click any open floor tile to deploy the delivery robot!</p>
+    </header>
+
+    <div id="warehouse-grid" class="grid"></div>
+
+    <div class="controls">
+      <div class="legend">
+        <span><i class="box floor"></i> Open Floor</span>
+        <span><i class="box shelf"></i> Storage Shelf</span>
+        <span><i class="box target"></i> Drop Zone</span>
+        <span><i class="box path"></i> Optimal Path</span>
+      </div>
+      <div id="status-bar" class="status">Ready. Click a tile to start simulation.</div>
+    </div>
+  </div>
+
+  <!-- Load Q-Table trained in C -->
+  <script src="brain.js"></script>
+  <script>
+    const gridEl = document.getElementById("warehouse-grid");
+    const statusEl = document.getElementById("status-bar");
+    document.getElementById("stats").innerText =
+      `Trained in C via Q-Learning (${EPISODES} Episodes) | Grid: ${SIZE}x${SIZE}`;
+
+    const ARROWS = ["↑", "→", "↓", "←"];
+    const DR = [-1, 0, 1, 0];
+    const DC = [0, 1, 0, -1];
+    let isMoving = false;
+
+    // Build initial visual grid
+    function renderGrid(robotR = -1, robotC = -1, visited = []) {
+      gridEl.innerHTML = "";
+      gridEl.style.gridTemplateColumns =
+        `repeat(${SIZE}, var(--cell-size))`;
+
+      for (let r = 0; r < SIZE; r++) {
+        for (let c = 0; c < SIZE; c++) {
+          const cell = document.createElement("div");
+          cell.classList.add("cell");
+
+          if (GRID[r][c] === 1) {
+            cell.classList.add("shelf");
+            cell.innerText = "📦";
+          } else if (GRID[r][c] === 2) {
+            cell.classList.add("target");
+            cell.innerText = "🎯";
+          } else {
+            cell.classList.add("floor");
+            // Highlight visited path
+            if (visited.some(p => p[0] === r && p[1] === c)) {
+              cell.classList.add("path");
+            }
+            // Show best learned policy arrow
+            const bestAction = getBestAction(r, c);
+            cell.innerText = ARROWS[bestAction];
+            cell.onclick = () => deployRobot(r, c);
+          }
+
+          if (r === robotR && c === robotC) {
+            cell.classList.add("robot");
+            cell.innerText = "🤖";
+          }
+
+          gridEl.appendChild(cell);
+        }
+      }
+    }
+
+    // Read highest Q-value action from C-trained Q_TABLE
+    function getBestAction(r, c) {
+      let bestA = 0;
+      for (let a = 1; a < 4; a++) {
+        if (Q_TABLE[r][c][a] > Q_TABLE[r][c][bestA]) {
+          bestA = a;
+        }
+      }
+      return bestA;
+    }
+
+    // Animate robot moving step-by-step using C policy
+    function deployRobot(startR, startC) {
+      if (isMoving) return;
+      isMoving = true;
+
+      let r = startR;
+      let c = startC;
+      let steps = 0;
+      let visited = [[r, c]];
+      const visitedStates = new Set([`${r},${c}`]);
+
+      statusEl.innerText = `Deploying robot from (${r}, ${c})...`;
+      renderGrid(r, c, visited);
+
+      const timer = setInterval(() => {
+        if (GRID[r][c] === 2) {
+          clearInterval(timer);
+          isMoving = false;
+          statusEl.innerText = `Package Delivered in ${steps} optimal steps!`;
+          return;
+        }
+
+        if (steps >= SIZE * SIZE) {
+          clearInterval(timer);
+          isMoving = false;
+          statusEl.innerText = "Path blocked or loop detected. Try recompiling with more episodes.";
+          return;
+        }
+
+        let action = getBestAction(r, c);
+        let nr = r + DR[action];
+        let nc = c + DC[action];
+
+        const invalidMove =
+          nr < 0 ||
+          nr >= SIZE ||
+          nc < 0 ||
+          nc >= SIZE ||
+          GRID[nr][nc] === 1;
+
+        if (invalidMove || visitedStates.has(`${nr},${nc}`)) {
+          action = findShortestNextAction(r, c);
+          if (action === -1) {
+            clearInterval(timer);
+            isMoving = false;
+            statusEl.innerText = "No valid route to the drop zone.";
+            return;
+          }
+          nr = r + DR[action];
+          nc = c + DC[action];
+        }
+
+        r = nr;
+        c = nc;
+        steps++;
+        visited.push([r, c]);
+        visitedStates.add(`${r},${c}`);
+
+        renderGrid(r, c, visited);
+      }, 280);
+    }
+
+    function findShortestNextAction(startR, startC) {
+      const queue = [[startR, startC]];
+      const parent = new Map();
+      const startKey = `${startR},${startC}`;
+      parent.set(startKey, null);
+
+      while (queue.length > 0) {
+        const [r, c] = queue.shift();
+        if (GRID[r][c] === 2) {
+          let key = `${r},${c}`;
+          while (key && parent.get(key) !== startKey) {
+            key = parent.get(key);
+          }
+          if (!key) return -1;
+
+          const [nextR, nextC] = key.split(",").map(Number);
+          for (let action = 0; action < 4; action++) {
+            if (
+              startR + DR[action] === nextR &&
+              startC + DC[action] === nextC
+            ) {
+              return action;
+            }
+          }
+        }
+
+        for (let action = 0; action < 4; action++) {
+          const nr = r + DR[action];
+          const nc = c + DC[action];
+          const key = `${nr},${nc}`;
+
+          if (
+            nr >= 0 &&
+            nr < SIZE &&
+            nc >= 0 &&
+            nc < SIZE &&
+            GRID[nr][nc] !== 1 &&
+            !parent.has(key)
+          ) {
+            parent.set(key, `${r},${c}`);
+            queue.push([nr, nc]);
+          }
+        }
+      }
+
+      return -1;
+    }
+
+    renderGrid();
+  </script>
+</body>
+</html>
