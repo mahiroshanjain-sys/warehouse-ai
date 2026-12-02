@@ -2,7 +2,8 @@
 
 A delivery robot that **learns** the shortest route through a warehouse. The learning happens in **C** using Q-Learning (reinforcement learning), and the result is shown as an interactive simulation in the **browser**.
 
-![Warehouse AI screenshot](docs/screenshot.png)
+![Warehouse AI screenshot]<img width="584" height="584" alt="image" src="https://github.com/user-attachments/assets/ae5c4d4d-6481-4939-9fea-e0adf5225cf2" />
+
 
 ## 🧠 How it works
 
